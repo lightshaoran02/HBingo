@@ -683,7 +683,8 @@
       };
     }
 
-    // 5. SINCRONIZACIÓN LOCAL EN TIEMPO REAL (BroadcastChannel + localStorage)
+// 5. CONEXIÓN Y SINCRONIZACIÓN EN TIEMPO REAL CON SUPABASE
+
 async function initRoomChannel(roomCode) {
   try {
     if (channel) {
@@ -692,11 +693,10 @@ async function initRoomChannel(roomCode) {
       channel = null;
     }
 
-    state.roomCode = roomCode.trim().toUpperCase() || 'HIT26';
+    state.roomCode = (roomCode || 'HIT26').trim().toUpperCase();
 
     document.getElementById('roomCodeInput').value = state.roomCode;
-    document.getElementById('emptyRoomCodeLabel').textContent =
-      state.roomCode;
+    document.getElementById('emptyRoomCodeLabel').textContent = state.roomCode;
 
     await ensureAnonymousSession();
 
@@ -715,11 +715,14 @@ async function initRoomChannel(roomCode) {
       'broadcast',
       { event: 'room_message' },
       ({ payload }) => {
+        console.log('Mensaje recibido:', payload);
         handleIncomingMessage(payload);
       }
     );
 
     channel.subscribe((status, error) => {
+      console.log('Estado de conexión Supabase:', status);
+
       if (status === 'SUBSCRIBED') {
         channelReady = true;
 
@@ -730,13 +733,14 @@ async function initRoomChannel(roomCode) {
           senderId: state.playerId
         });
 
-        showToast(
-          '🔗',
-          `Conectado a la sala ${state.roomCode}.`
-        );
+        showToast('🔗', `Conectado a la sala ${state.roomCode}.`);
       }
 
-      if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+      if (
+        status === 'CHANNEL_ERROR' ||
+        status === 'TIMED_OUT' ||
+        status === 'CLOSED'
+      ) {
         channelReady = false;
         console.error('Error en Realtime:', error);
         showToast('⚠️', 'No se pudo conectar a la sala.', 'error');
@@ -744,25 +748,11 @@ async function initRoomChannel(roomCode) {
     });
 
   } catch (error) {
+    channelReady = false;
     console.error('Error al iniciar Supabase:', error);
     showToast('⚠️', 'Error de conexión con Supabase.', 'error');
   }
 }
-
-
-      // Respaldo mediante evento 'storage'
-      window.addEventListener('storage', (e) => {
-        if (e.key === `${channelName}_msg` && e.newValue) {
-          try {
-            const parsed = JSON.parse(e.newValue);
-            handleIncomingMessage(parsed);
-          } catch (err) {}
-        }
-      });
-
-      announcePlayerPresence();
-      broadcastMessage({ type: 'REQUEST_ROOM_STATE', senderId: state.playerId });
-    }
 
 function broadcastMessage(payload) {
   if (!channel || !channelReady) {
@@ -788,7 +778,6 @@ function broadcastMessage(payload) {
     console.error('Error de Broadcast:', error);
   });
 }
-
     function handleIncomingMessage(msg) {
       if (!msg || msg.roomCode !== state.roomCode) return;
 
@@ -814,17 +803,29 @@ function broadcastMessage(payload) {
           }
           break;
 
-        case 'PLAYER_ANSWER':
-          if (msg.playerId && state.roomState.players[msg.playerId]) {
-            state.roomState.players[msg.playerId].lastAnswer = msg.answer;
-            state.roomState.players[msg.playerId].lastStatus = 'PENDING';
-            if (state.role === 'HOST') {
-              renderHostPlayersList();
-              showToast('📩', `${state.roomState.players[msg.playerId].name} envió una respuesta.`);
-            }
-          }
-          break;
+       case 'PLAYER_ANSWER':
+  if (msg.playerId) {
+    const existing = state.roomState.players[msg.playerId] || {};
 
+    state.roomState.players[msg.playerId] = {
+      ...existing,
+      id: msg.playerId,
+      name: existing.name || 'Jugador',
+      lastAnswer: msg.answer,
+      lastStatus: 'PENDING',
+      updatedAt: Date.now()
+    };
+
+    if (state.role === 'HOST') {
+      renderHostPlayersList();
+
+      showToast(
+        '📩',
+        `${state.roomState.players[msg.playerId].name} envió una respuesta.`
+      );
+    }
+  }
+  break;
         case 'HOST_STATE_UPDATE':
           state.roomState.roundNumber = msg.roundNumber;
           state.roomState.activeCategoryId = msg.activeCategoryId;
@@ -1481,12 +1482,10 @@ function broadcastMessage(payload) {
       document.getElementById('tabPlayer').addEventListener('click', () => switchView('PLAYER'));
       document.getElementById('tabHost').addEventListener('click', () => switchView('HOST'));
 
-      document.getElementById('btnSyncRoom').addEventListener('click', () => {
-        const code = document.getElementById('roomCodeInput').value;
-        initRoomChannel(code);
-        showToast('🔗', `Conectado a la sala ${state.roomCode}.`);
-      });
-
+    document.getElementById('btnSyncRoom').addEventListener('click', () => {
+  const code = document.getElementById('roomCodeInput').value;
+  initRoomChannel(code);
+});
       document.getElementById('playerNameInput').addEventListener('input', (e) => {
         state.playerName = e.target.value.trim() || 'Jugador';
         saveLocalProfile();
