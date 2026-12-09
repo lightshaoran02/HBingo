@@ -150,6 +150,31 @@
   function show(view){$("homeView").classList.toggle("hidden-view",view!=="home");$("roomView").classList.toggle("hidden-view",view!=="room")}
   function randomCode(){return Math.random().toString(36).slice(2,8).toUpperCase()}
   function id(){return crypto.randomUUID?crypto.randomUUID():Date.now()+"-"+Math.random().toString(36).slice(2)}
+  function saveSession() {
+  if (state.role !== "player") return;
+
+  const session = {
+    roomCode: state.roomCode,
+    role: state.role,
+    playerId: state.playerId,
+    name: state.name,
+    board: state.board,
+    round: state.round,
+    bingoClaimed: state.bingoClaimed
+  };
+
+  localStorage.setItem("hbingo_session", JSON.stringify(session));
+}
+
+function getSavedSession() {
+  try {
+    const saved = localStorage.getItem("hbingo_session");
+    return saved ? JSON.parse(saved) : null;
+  } catch (error) {
+    return null;
+  }
+}
+
   function makeBoard(){
   const deck = categories.flatMap(c => Array(5).fill(c.key));
 
@@ -274,13 +299,44 @@ $("newRoundBtn").classList.toggle(
 );
     renderBoard();renderPlayers();renderPending();
   }
-  async function connect(){
-    if(!window.supabase)throw Error("No se cargó la biblioteca de Supabase.");
-    if(SUPABASE_URL.startsWith("PEGA_")||SUPABASE_ANON_KEY.startsWith("PEGA_"))throw Error("Primero configura la URL y la clave de Supabase en index.html.");
-    state.client=window.supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY,{auth:{persistSession:true,autoRefreshToken:true}});
-    const {error}=await state.client.auth.signInAnonymously();
-    if(error)throw error;
+  async function connect() {
+
+  if (!window.supabase) {
+    throw Error("No se cargó la biblioteca de Supabase.");
   }
+
+  if (
+    SUPABASE_URL.startsWith("PEGA_") ||
+    SUPABASE_ANON_KEY.startsWith("PEGA_")
+  ) {
+    throw Error("Primero configura la URL y la clave de Supabase.");
+  }
+
+  state.client = window.supabase.createClient(
+    SUPABASE_URL,
+    SUPABASE_ANON_KEY,
+    {
+      auth: {
+        persistSession: true,
+        autoRefreshToken: true
+      }
+    }
+  );
+
+  // Comprobar si ya existe una sesión
+  const { data, error } = await state.client.auth.getSession();
+
+  if (error) throw error;
+
+  // Crear sesión anónima solamente si no existe una
+  if (!data.session) {
+
+    const { error: signInError } =
+      await state.client.auth.signInAnonymously();
+
+    if (signInError) throw signInError;
+  }
+}
   async function send(event,payload){if(!state.channel)throw Error("No hay conexión con la sala.");const {error}=await state.channel.send({type:"broadcast",event,payload});if(error)throw error}
   async function setupChannel(){
     if(state.channel)await state.client.removeChannel(state.channel);
@@ -299,6 +355,7 @@ $("newRoundBtn").classList.toggle(
       state.selected = null;
       state.pending = [];
       state.bingoClaimed = false;
+      saveSession();
     }
 
     state.started = !!payload.started;
@@ -390,6 +447,7 @@ state.channel.on("broadcast", { event: "ANSWER_RESULT" }, async ({ payload }) =>
 
     if (cell) {
       cell.done = true;
+      saveSession();
     }
 
     toast("¡Respuesta aprobada! +1 punto");
@@ -424,7 +482,36 @@ state.channel.on("broadcast", { event: "GAME_STARTED" }, () => {
   toast("¡La partida ha comenzado!");
 });
 
-    state.channel.on("presence",{event:"sync"},()=>{const presence=state.channel.presenceState();for(const entries of Object.values(presence)){for(const entry of entries){if(entry?.id)state.players[entry.id]={id:entry.id,name:entry.name,role:entry.role}}}renderPlayers()});
+    
+state.channel.on("presence", { event: "sync" }, () => {
+
+  const presence = state.channel.presenceState();
+
+  // Crear nuevamente la lista con los participantes conectados
+  const connectedPlayers = {};
+
+  for (const entries of Object.values(presence)) {
+
+    for (const entry of entries) {
+
+      if (entry?.id) {
+
+        connectedPlayers[entry.id] = {
+          id: entry.id,
+          name: entry.name,
+          role: entry.role
+        };
+
+      }
+    }
+  }
+
+  // Reemplazar la lista anterior
+  state.players = connectedPlayers;
+
+  renderPlayers();
+});
+
     const status=await new Promise((resolve,reject)=>{state.channel.subscribe(async s=>{if(s==="SUBSCRIBED"){setConnection("Conectado",true);try{await state.channel.track({id:state.playerId,name:state.name,role:state.role,joinedAt:new Date().toISOString()});resolve(s)}catch(e){reject(e)}}else if(s==="CHANNEL_ERROR"||s==="TIMED_OUT"||s==="CLOSED"){setConnection("Sin conexión");if(s!=="CLOSED")reject(Error("No fue posible conectar con la sala: "+s))}})});
     return status;
   }
@@ -441,33 +528,114 @@ async function sendState() {
   });
 }
 
-  async function enterRoom(role,code,name){
-    state.roomCode = code;
-state.role = role;
-state.name = name;
-state.playerId = id();
 
-state.board = makeBoard();
-state.players = {};
-state.pending = [];
-state.approved = [];
-state.score = {};
+async function enterRoom(
+  role,
+  code,
+  name,
+  existingPlayerId = null,
+  savedBoard = null,
+  savedRound = 1,
+  savedBingoClaimed = false
+) {
+  state.roomCode = code;
+  state.role = role;
+  state.name = name;
 
-state.started = false;
-state.selected = null;
+  // Recuperar el identificador anterior si existe
+  state.playerId = existingPlayerId || id();
 
-state.round = 1;
-state.gameOver = false;
-state.winner = null;
-state.bingoClaimed = false;
-state.hostId = null;
+  // Recuperar tablero o generar uno nuevo
+  state.board =
+    Array.isArray(savedBoard) && savedBoard.length === 25
+      ? savedBoard
+      : makeBoard();
 
-$("winnerBanner").classList.add("hidden-view");
-    await setupChannel();
-    if(role==="host"){state.hostId=state.playerId;state.players[state.playerId]={id:state.playerId,name,role:"host"};await sendState()}
-    else{await send("PLAYER_JOIN",{player:{id:state.playerId,name,role:"player"}});await send("SYNC_REQUEST",{playerId:state.playerId})}
-    show("room");render();
+  state.players = {};
+  state.pending = [];
+  state.approved = [];
+  state.score = {};
+
+  state.started = false;
+  state.selected = null;
+
+  state.round = savedRound || 1;
+  state.gameOver = false;
+  state.winner = null;
+  state.bingoClaimed = savedBingoClaimed;
+
+  state.hostId = null;
+
+  $("winnerBanner").classList.add("hidden-view");
+
+  await setupChannel();
+
+  if (role === "host") {
+
+    state.hostId = state.playerId;
+
+    state.players[state.playerId] = {
+      id: state.playerId,
+      name,
+      role: "host"
+    };
+
+    await sendState();
+
+  } else {
+
+    saveSession();
+
+    await send("PLAYER_JOIN", {
+      player: {
+        id: state.playerId,
+        name,
+        role: "player"
+      }
+    });
+
+    await send("SYNC_REQUEST", {
+      playerId: state.playerId
+    });
   }
+
+  show("room");
+  render();
+}
+
+async function restoreSession() {
+
+  const saved = getSavedSession();
+
+  if (!saved || saved.role !== "player") return;
+
+  try {
+
+    toast("Recuperando tu sesión...");
+
+    await connect();
+
+    await enterRoom(
+      "player",
+      saved.roomCode,
+      saved.name,
+      saved.playerId,
+      saved.board,
+      saved.round,
+      saved.bingoClaimed
+    );
+
+    toast("¡Has regresado a tu partida!");
+
+  } catch (error) {
+
+    console.error("Error recuperando sesión:", error);
+
+    toast("No fue posible recuperar tu partida. Intenta entrar nuevamente.");
+
+  }
+}
+
   function selectCell(cellId){state.selected=cellId;const cell=state.board.find(c=>c.id===cellId);$("selectedCategory").textContent=category(cell.category).label;$("answerInput").value="";render();$("answerInput").focus()}
   async function submitAnswer(){
     const answer=$("answerInput").value.trim();if(!answer)return toast("Escribe una respuesta.");
@@ -492,9 +660,28 @@ $("winnerBanner").classList.add("hidden-view");
   $("cancelAnswerBtn").onclick=()=>{state.selected=null;render()};
   $("startGameBtn").onclick=async()=>{state.started=true;await send("GAME_STARTED",{});await sendState();render();toast("Partida iniciada.")};
   $("copyCodeBtn").onclick=async()=>{try{await navigator.clipboard.writeText(state.roomCode);toast("Código copiado.")}catch(e){toast("Código de sala: "+state.roomCode)}};
-  $("leaveBtn").onclick=async()=>{if(state.channel)await state.client.removeChannel(state.channel);state.channel=null;state.roomCode=null;setConnection("Desconectado");show("home")};
+  
+$("leaveBtn").onclick = async () => {
+
+  if (state.channel) {
+    await state.client.removeChannel(state.channel);
+  }
+
+  state.channel = null;
+  state.roomCode = null;
+
+  // Eliminar sesión guardada si el usuario decide salir
+  localStorage.removeItem("hbingo_session");
+
+  setConnection("Desconectado");
+  show("home");
+};
+
   $("roomInput").addEventListener("input",e=>e.target.value=e.target.value.toUpperCase().replace(/[^A-Z0-9]/g,""));
   show("home");
+
+// Recuperar automáticamente al jugador si actualizó el navegador
+restoreSession();
   $("newRoundBtn").onclick = async()=>{
 
   if(state.role !== "host") return;
