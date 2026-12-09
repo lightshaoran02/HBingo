@@ -737,14 +737,13 @@ async function initRoomChannel(roomCode) {
       }
 
       if (
-        status === 'CHANNEL_ERROR' ||
-        status === 'TIMED_OUT' ||
-        status === 'CLOSED'
-      ) {
-        channelReady = false;
-        console.error('Error en Realtime:', error);
-        showToast('⚠️', 'No se pudo conectar a la sala.', 'error');
-      }
+  status === 'CHANNEL_ERROR' ||
+  status === 'TIMED_OUT'
+) {
+  channelReady = false;
+  console.error('Error en Realtime:', error);
+  showToast('⚠️', 'No se pudo conectar a la sala.', 'error');
+}
     });
 
   } catch (error) {
