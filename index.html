@@ -479,7 +479,15 @@
 
   </div>
 
-  <script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2">
+    // CONEXIÓN CON SUPABASE
+    const SUPABASE_URL = 'https://rlyakfdgbklibjbcsena.supabase.co';
+    const SUPABASE_KEY = 'sb_publishable_Azw8dBWxtMwiiloUr-BZFA_nl68LXyK';
+
+    const supabaseClient = window.supabase.createClient(
+    SUPABASE_URL,
+    SUPABASE_KEY
+    );
     /**
      * ============================================================================
      * HITSTER BINGO — APLICACIÓN WEB COMPLETA (JUGADOR + HOST DJ)
@@ -560,6 +568,7 @@
     let channel = null;
     let hostTimerInterval = null;
     let toastTimeout = null;
+    let channelReady = false;
 
     // 3. UTILIDADES DE GENERACIÓN DE TABLERO 5x5 EQUILIBRADO
     function generateSeed() {
