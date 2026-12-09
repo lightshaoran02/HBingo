@@ -180,7 +180,7 @@
     if(state.channel)await state.client.removeChannel(state.channel);
     const channelName="hbingo_room_"+state.roomCode;
     state.channel=state.client.channel(channelName,{config:{broadcast:{self:false},presence:{key:state.playerId}}});
-    state.channel.on("broadcast",{event:"ROOM_STATE"},({payload})=>{if(state.role!=="host"&&payload){state.board=payload.board||state.board;state.started=!!payload.started;state.score=payload.score||{};state.players=Object.fromEntries((payload.players||[]).map(p=>[p.id,p]));state.hostId=payload.hostId||state.hostId;render()}});
+    state.channel.on("broadcast",{event:"ROOM_STATE"},({payload})=>{if(state.role!=="host"&&payload){state.started=!!payload.started;state.score=payload.score||{};state.players=Object.fromEntries((payload.players||[]).map(p=>[p.id,p]));state.hostId=payload.hostId||state.hostId;render()}});
     state.channel.on("broadcast",{event:"PLAYER_JOIN"},({payload})=>{if(state.role==="host"&&payload?.player){state.players[payload.player.id]=payload.player;renderPlayers();sendState()}});
     state.channel.on("broadcast",{event:"SYNC_REQUEST"},()=>{if(state.role==="host")sendState()});
     state.channel.on("broadcast",{event:"PLAYER_ANSWER"},({payload})=>{if(state.role==="host"&&payload){state.pending.unshift(payload);renderPending();toast("Nueva respuesta de "+payload.playerName)}});
