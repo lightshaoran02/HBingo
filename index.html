@@ -88,7 +88,13 @@
           <div class="flex gap-2"><button id="sendAnswerBtn" class="btn btn-primary flex-1">Enviar al Host</button><button id="cancelAnswerBtn" class="btn btn-soft">Cancelar</button></div>
         </div>
         <div id="hostPanel" class="panel p-4 hidden-view">
-          <div class="flex flex-wrap items-center justify-between gap-2 mb-3"><h3 class="font-bold text-lg">Control del Host</h3><button id="startGameBtn" class="btn btn-primary">Iniciar partida</button></div>
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-3"><h3 class="font-bold text-lg">Control del Host</h3>  <button id="startGameBtn" class="btn btn-primary">
+    Iniciar partida
+  </button>
+
+  <button id="newRoundBtn" class="btn btn-soft hidden-view">
+    🔄 Nueva ronda
+  </button></div>
           <p class="muted text-sm mb-3">Las respuestas aparecerán aquí. Aprueba o rechaza cada una después de escuchar/verificar la respuesta.</p>
           <div id="pendingList" class="space-y-3"><p class="muted text-sm">Todavía no hay respuestas pendientes.</p></div>
         </div>
@@ -98,6 +104,8 @@
         <div class="panel p-4"><h3 class="font-bold mb-3">Marcador</h3><div id="scoreList" class="space-y-2"><p class="muted text-sm">Sin puntuaciones todavía.</p></div></div>
         <div class="panel p-4 text-sm muted"><strong class="text-slate-200">Cómo jugar</strong><p class="mt-2">1. El Host reproduce una canción.<br>2. Elige una casilla de tu tablero.<br>3. Escribe tu respuesta y envíala.<br>4. El Host decide si es correcta.<br>5. Una respuesta aprobada suma un punto y marca la casilla.</p></div>
       </aside>
+    </div>
+    <div id="winnerBanner" class="hidden-view bg-amber-500 text-slate-950 font-black text-center p-4 rounded-xl mb-4">
     </div>
   </section>
 </main>
@@ -116,7 +124,26 @@
     {key:"artist",label:"Nombre del artista / Artist's name",short:"ARTISTA",color:"c-yellow"},
     {key:"range",label:"Año ± 3 / Year ± 3",short:"AÑO ± 3",color:"c-blue"}
   ];
-  const state = {client:null,channel:null,roomCode:null,role:null,playerId:null,name:null,hostId:null,players:{},pending:[],approved:[],board:[],selected:null,started:false,score:{}};
+  const state = {
+  client:null,
+  channel:null,
+  roomCode:null,
+  role:null,
+  playerId:null,
+  name:null,
+  hostId:null,
+  players:{},
+  pending:[],
+  approved:[],
+  board:[],
+  selected:null,
+  started:false,
+  score:{},
+  round:1,
+  gameOver:false,
+  winner:null,
+  bingoClaimed:false
+};
   let toastTimer;
   function toast(message){$("toast").textContent=message;$("toast").classList.remove("hidden-view");clearTimeout(toastTimer);toastTimer=setTimeout(()=>$("toast").classList.add("hidden-view"),3000)}
   function setConnection(text,ok=false){$("connection").textContent=text;$("connection").style.borderColor=ok?"#26875b":"#526581"}
@@ -138,6 +165,66 @@
     done: false
     }));
   }
+  function checkBingo(board){
+  const size = 5;
+
+  // Revisar filas horizontales
+  for(let row = 0; row < size; row++){
+    const line = Array.from(
+      {length:size},
+      (_,col) => board[row * size + col]
+    );
+
+    if(line.every(cell => cell && cell.done)){
+      return true;
+    }
+  }
+
+  // Revisar columnas verticales
+  for(let col = 0; col < size; col++){
+    const line = Array.from(
+      {length:size},
+      (_,row) => board[row * size + col]
+    );
+
+    if(line.every(cell => cell && cell.done)){
+      return true;
+    }
+  }
+
+  // Diagonal principal
+  const diagonal1 = Array.from(
+    {length:size},
+    (_,i) => board[i * size + i]
+  );
+
+  if(diagonal1.every(cell => cell && cell.done)){
+    return true;
+  }
+
+  // Diagonal secundaria
+  const diagonal2 = Array.from(
+    {length:size},
+    (_,i) => board[i * size + (size - 1 - i)]
+  );
+
+  return diagonal2.every(cell => cell && cell.done);
+}
+  function announceWinner(name){
+  state.gameOver = true;
+  state.started = false;
+  state.winner = name;
+  state.selected = null;
+
+  $("winnerBanner").classList.remove("hidden-view");
+  $("winnerBanner").textContent =
+    "🏆 ¡BINGO! El ganador de la ronda es: " + name;
+
+  $("gameStatus").textContent = "Ronda terminada";
+  render();
+
+  toast("🏆 ¡BINGO! Ganador: " + name);
+}
   function category(key){return categories.find(c=>c.key===key)||categories[0]}
   function esc(s){return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
   function renderBoard(){
@@ -161,11 +248,30 @@
     $("roomCodeLabel").textContent=state.roomCode;
     $("roleLabel").textContent=state.role==="host"?"Vista de Host":"Vista de jugador";
     $("gameStatus").textContent=state.started?"Partida en curso":"Esperando inicio";
+    if(state.gameOver){
+  $("gameStatus").textContent = "🏆 Ronda terminada";
+
+  $("winnerBanner").classList.remove("hidden-view");
+  $("winnerBanner").textContent =
+    "🏆 ¡BINGO! Ganador: " + state.winner;
+}else{
+  $("winnerBanner").classList.add("hidden-view");
+
+  $("gameStatus").textContent = state.started
+    ? "Ronda " + state.round + " en curso"
+    : "Esperando inicio";
+}
     $("boardHint").textContent=state.role==="host"?"Tablero de referencia. Los jugadores seleccionan sus propias casillas.":"Selecciona una casilla para enviar tu respuesta.";
     $("hostPanel").classList.toggle("hidden-view",state.role!=="host");
     $("answerPanel").classList.toggle("hidden-view",state.role==="host"||!state.selected);
     $("startGameBtn").textContent=state.started?"Partida iniciada":"Iniciar partida";
     $("startGameBtn").disabled=state.started;
+    $("startGameBtn").disabled = state.started || state.gameOver;
+
+$("newRoundBtn").classList.toggle(
+  "hidden-view",
+  !state.gameOver
+);
     renderBoard();renderPlayers();renderPending();
   }
   async function connect(){
@@ -180,11 +286,118 @@
     if(state.channel)await state.client.removeChannel(state.channel);
     const channelName="hbingo_room_"+state.roomCode;
     state.channel=state.client.channel(channelName,{config:{broadcast:{self:false},presence:{key:state.playerId}}});
-    state.channel.on("broadcast",{event:"ROOM_STATE"},({payload})=>{if(state.role!=="host"&&payload){state.started=!!payload.started;state.score=payload.score||{};state.players=Object.fromEntries((payload.players||[]).map(p=>[p.id,p]));state.hostId=payload.hostId||state.hostId;render()}});
+    state.channel.on("broadcast",{event:"ROOM_STATE"},({payload})=>{
+
+  if(state.role !== "host" && payload){
+
+    const incomingRound = Number(payload.round) || 1;
+
+    if(incomingRound > state.round){
+
+      state.round = incomingRound;
+      state.board = makeBoard();
+      state.selected = null;
+      state.pending = [];
+      state.bingoClaimed = false;
+    }
+
+    state.started = !!payload.started;
+    state.score = payload.score || {};
+    state.gameOver = !!payload.gameOver;
+    state.winner = payload.winner || null;
+
+    state.players = Object.fromEntries(
+      (payload.players || []).map(p => [p.id,p])
+    );
+
+    state.hostId = payload.hostId || state.hostId;
+
+    render();
+  }
+});
     state.channel.on("broadcast",{event:"PLAYER_JOIN"},({payload})=>{if(state.role==="host"&&payload?.player){state.players[payload.player.id]=payload.player;renderPlayers();sendState()}});
     state.channel.on("broadcast",{event:"SYNC_REQUEST"},()=>{if(state.role==="host")sendState()});
     state.channel.on("broadcast",{event:"PLAYER_ANSWER"},({payload})=>{if(state.role==="host"&&payload){state.pending.unshift(payload);renderPending();toast("Nueva respuesta de "+payload.playerName)}});
-    state.channel.on("broadcast",{event:"ANSWER_RESULT"},({payload})=>{if(payload?.playerId===state.playerId){if(payload.accepted){const c=state.board.find(x=>x.id===payload.cellId);if(c)c.done=true;toast("¡Respuesta aprobada! +1 punto")}else toast("Respuesta no aprobada. Inténtalo de nuevo.");state.selected=null;render()}});
+    state.channel.on("broadcast",{event:"ANSWER_RESULT"},state.channel.on("broadcast",{event:"BINGO_CLAIM"},async({payload})=>{
+
+  if(state.role !== "host") return;
+  if(state.gameOver) return;
+  if(!state.started) return;
+  if(!payload) return;
+
+  // Verificar que el jugador pertenece a la sala
+  const player = state.players[payload.playerId];
+
+  if(!player) return;
+
+  // Verificar que el tablero enviado contiene una línea válida
+  if(!Array.isArray(payload.board)) return;
+  if(payload.board.length !== 25) return;
+
+  if(!checkBingo(payload.board)) return;
+
+  // El primer bingo válido termina la ronda
+  state.gameOver = true;
+  state.started = false;
+  state.winner = payload.playerName;
+  state.pending = [];
+
+  await send("GAME_OVER",{
+    winnerId:payload.playerId,
+    winnerName:payload.playerName,
+    round:state.round
+  });
+
+  await sendState();
+
+  announceWinner(payload.playerName);
+
+}); state.channel.on("broadcast",{event:"GAME_OVER"},({payload})=>{
+
+  if(!payload) return;
+
+  state.gameOver = true;
+  state.started = false;
+  state.winner = payload.winnerName;
+
+  state.selected = null;
+
+  announceWinner(payload.winnerName);
+
+});,async({payload})=>{
+  if(payload?.playerId !== state.playerId) return;
+
+  if(state.gameOver) return;
+
+  if(payload.accepted){
+
+    const cell = state.board.find(
+      x => x.id === payload.cellId
+    );
+
+    if(cell) cell.done = true;
+
+    toast("¡Respuesta aprobada! +1 punto");
+
+    // Verificar si el jugador consiguió bingo
+    if(!state.bingoClaimed && checkBingo(state.board)){
+
+      state.bingoClaimed = true;
+
+      await send("BINGO_CLAIM",{
+        playerId:state.playerId,
+        playerName:state.name,
+        board:state.board
+      });
+    }
+
+  }else{
+    toast("Respuesta no aprobada. Inténtalo de nuevo.");
+  }
+
+  state.selected=null;
+  render();
+});
     state.channel.on("broadcast",{event:"GAME_STARTED"},()=>{state.started=true;render();toast("¡La partida ha comenzado!")});
     state.channel.on("presence",{event:"sync"},()=>{const presence=state.channel.presenceState();for(const entries of Object.values(presence)){for(const entry of entries){if(entry?.id)state.players[entry.id]={id:entry.id,name:entry.name,role:entry.role}}}renderPlayers()});
     const status=await new Promise((resolve,reject)=>{state.channel.subscribe(async s=>{if(s==="SUBSCRIBED"){setConnection("Conectado",true);try{await state.channel.track({id:state.playerId,name:state.name,role:state.role,joinedAt:new Date().toISOString()});resolve(s)}catch(e){reject(e)}}else if(s==="CHANNEL_ERROR"||s==="TIMED_OUT"||s==="CLOSED"){setConnection("Sin conexión");if(s!=="CLOSED")reject(Error("No fue posible conectar con la sala: "+s))}})});
@@ -196,6 +409,9 @@
     score:state.score,
     players:Object.values(state.players),
     hostId:state.hostId
+    round:state.round,
+    gameOver:state.gameOver,
+    winner:state.winner
   });
 }
   async function enterRoom(role,code,name){
@@ -213,9 +429,13 @@
     await send("PLAYER_ANSWER",payload);state.selected=null;render();toast("Respuesta enviada al Host.");
   }
   async function decide(answerId,accepted){
+    if(state.gameOver) return;
     const answer=state.pending.find(a=>a.id===answerId);if(!answer)return;
     state.pending=state.pending.filter(a=>a.id!==answerId);
-    if(accepted){state.score[answer.playerId]=(state.score[answer.playerId]||0)+1;const cell=state.board.find(c=>c.id===answer.cellId);if(cell)cell.done=true}
+    if(accepted){
+  state.score[answer.playerId] =
+    (state.score[answer.playerId] || 0) + 1;
+}
     await send("ANSWER_RESULT",{playerId:answer.playerId,cellId:answer.cellId,accepted,score:state.score[answer.playerId]||0});
     await sendState();render();toast(accepted?"Respuesta aprobada.":"Respuesta rechazada.");
   }
@@ -228,6 +448,39 @@
   $("leaveBtn").onclick=async()=>{if(state.channel)await state.client.removeChannel(state.channel);state.channel=null;state.roomCode=null;setConnection("Desconectado");show("home")};
   $("roomInput").addEventListener("input",e=>e.target.value=e.target.value.toUpperCase().replace(/[^A-Z0-9]/g,""));
   show("home");
+  $("newRoundBtn").onclick = async()=>{
+
+  if(state.role !== "host") return;
+
+  // Incrementar número de ronda
+  state.round++;
+
+  // Reiniciar estado general
+  state.gameOver = false;
+  state.winner = null;
+  state.started = false;
+
+  // Generar tablero nuevo para el Host
+  state.board = makeBoard();
+
+  state.selected = null;
+  state.pending = [];
+  state.score = {};
+  state.bingoClaimed = false;
+
+  // Reiniciar respuestas de los jugadores
+  Object.values(state.players).forEach(player=>{
+    player.lastAnswer = "";
+    player.lastStatus = null;
+  });
+
+  // Sincronizar la nueva ronda
+  await sendState();
+
+  render();
+
+  toast("🎮 ¡Comienza la ronda " + state.round + "!");
+};
 })();
 </script>
 </body>
