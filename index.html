@@ -190,9 +190,16 @@
     const status=await new Promise((resolve,reject)=>{state.channel.subscribe(async s=>{if(s==="SUBSCRIBED"){setConnection("Conectado",true);try{await state.channel.track({id:state.playerId,name:state.name,role:state.role,joinedAt:new Date().toISOString()});resolve(s)}catch(e){reject(e)}}else if(s==="CHANNEL_ERROR"||s==="TIMED_OUT"||s==="CLOSED"){setConnection("Sin conexión");if(s!=="CLOSED")reject(Error("No fue posible conectar con la sala: "+s))}})});
     return status;
   }
-  async function sendState(){await send("ROOM_STATE",{board:state.board,started:state.started,score:state.score,players:Object.values(state.players),hostId:state.hostId})}
+  async function sendState(){
+  await send("ROOM_STATE",{
+    started:state.started,
+    score:state.score,
+    players:Object.values(state.players),
+    hostId:state.hostId
+  });
+}
   async function enterRoom(role,code,name){
-    state.roomCode=code;state.role=role;state.name=name;state.playerId=id();state.board=role==="host"?makeBoard():[];state.players={};state.pending=[];state.score={};state.started=false;state.selected=null;
+    state.roomCode=code;state.role=role;state.name=name;state.playerId=id();state.board=makeBoard();state.players={};state.pending=[];state.score={};state.started=false;state.selected=null;
     await setupChannel();
     if(role==="host"){state.hostId=state.playerId;state.players[state.playerId]={id:state.playerId,name,role:"host"};await sendState()}
     else{await send("PLAYER_JOIN",{player:{id:state.playerId,name,role:"player"}});await send("SYNC_REQUEST",{playerId:state.playerId})}
