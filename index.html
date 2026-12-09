@@ -123,7 +123,21 @@
   function show(view){$("homeView").classList.toggle("hidden-view",view!=="home");$("roomView").classList.toggle("hidden-view",view!=="room")}
   function randomCode(){return Math.random().toString(36).slice(2,8).toUpperCase()}
   function id(){return crypto.randomUUID?crypto.randomUUID():Date.now()+"-"+Math.random().toString(36).slice(2)}
-  function makeBoard(){return Array.from({length:25},(_,i)=>({id:"c"+i,category:categories[Math.floor(Math.random()*categories.length)].key,done:false}))}
+  function makeBoard(){
+  const deck = categories.flatMap(c => Array(5).fill(c.key));
+
+  // Mezclar aleatoriamente las 25 casillas
+  for(let i = deck.length - 1; i > 0; i--){
+    const j = Math.floor(Math.random() * (i + 1));
+    [deck[i], deck[j]] = [deck[j], deck[i]];
+    }
+
+  return deck.map((key, i) => ({
+    id: "c" + i,
+    category: key,
+    done: false
+    }));
+  }
   function category(key){return categories.find(c=>c.key===key)||categories[0]}
   function esc(s){return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
   function renderBoard(){
