@@ -317,105 +317,152 @@ $("newRoundBtn").classList.toggle(
 });
     state.channel.on("broadcast",{event:"PLAYER_JOIN"},({payload})=>{if(state.role==="host"&&payload?.player){state.players[payload.player.id]=payload.player;renderPlayers();sendState()}});
     state.channel.on("broadcast",{event:"SYNC_REQUEST"},()=>{if(state.role==="host")sendState()});
-    state.channel.on("broadcast",{event:"PLAYER_ANSWER"},({payload})=>{if(state.role==="host"&&payload){state.pending.unshift(payload);renderPending();toast("Nueva respuesta de "+payload.playerName)}});
-    state.channel.on("broadcast",{event:"ANSWER_RESULT"},state.channel.on("broadcast",{event:"BINGO_CLAIM"},async({payload})=>{
 
-  if(state.role !== "host") return;
-  if(state.gameOver) return;
-  if(!state.started) return;
-  if(!payload) return;
+// Recibir respuestas de los jugadores (solo Host)
+state.channel.on("broadcast", { event: "PLAYER_ANSWER" }, ({ payload }) => {
+  if (state.role === "host" && payload && !state.gameOver) {
+    state.pending.unshift(payload);
+    renderPending();
+    toast("Nueva respuesta de " + payload.playerName);
+  }
+});
 
-  // Verificar que el jugador pertenece a la sala
+// Recibir reclamación de BINGO (solo Host)
+state.channel.on("broadcast", { event: "BINGO_CLAIM" }, async ({ payload }) => {
+
+  if (state.role !== "host") return;
+  if (state.gameOver || !state.started || !payload) return;
+
+  // Comprobar que el jugador pertenece a la sala
   const player = state.players[payload.playerId];
+  if (!player || player.role === "host") return;
 
-  if(!player) return;
+  // Comprobar que el tablero recibido tiene 25 casillas
+  if (!Array.isArray(payload.board) || payload.board.length !== 25) return;
 
-  // Verificar que el tablero enviado contiene una línea válida
-  if(!Array.isArray(payload.board)) return;
-  if(payload.board.length !== 25) return;
+  // Verificar que existe una línea completa
+  if (!checkBingo(payload.board)) return;
 
-  if(!checkBingo(payload.board)) return;
-
-  // El primer bingo válido termina la ronda
+  // Terminar la ronda
   state.gameOver = true;
   state.started = false;
-  state.winner = payload.playerName;
+  state.winner = player.name;
   state.pending = [];
 
-  await send("GAME_OVER",{
-    winnerId:payload.playerId,
-    winnerName:payload.playerName,
-    round:state.round
+  await send("GAME_OVER", {
+    winnerId: payload.playerId,
+    winnerName: player.name,
+    round: state.round
   });
 
   await sendState();
 
-  announceWinner(payload.playerName);
+  announceWinner(player.name);
+});
 
-}); state.channel.on("broadcast",{event:"GAME_OVER"},({payload})=>{
+// Recibir el anuncio de ganador (jugadores)
+state.channel.on("broadcast", { event: "GAME_OVER" }, ({ payload }) => {
 
-  if(!payload) return;
+  if (state.role === "host" || !payload) return;
 
   state.gameOver = true;
   state.started = false;
   state.winner = payload.winnerName;
-
   state.selected = null;
 
   announceWinner(payload.winnerName);
+});
 
-});,async({payload})=>{
-  if(payload?.playerId !== state.playerId) return;
+// Recibir resultado de la respuesta (jugador correspondiente)
+state.channel.on("broadcast", { event: "ANSWER_RESULT" }, async ({ payload }) => {
 
-  if(state.gameOver) return;
+  if (!payload || payload.playerId !== state.playerId) return;
 
-  if(payload.accepted){
+  if (state.gameOver) {
+    state.selected = null;
+    render();
+    return;
+  }
 
-    const cell = state.board.find(
-      x => x.id === payload.cellId
-    );
+  if (payload.accepted) {
 
-    if(cell) cell.done = true;
+    const cell = state.board.find(x => x.id === payload.cellId);
+
+    if (cell) {
+      cell.done = true;
+    }
 
     toast("¡Respuesta aprobada! +1 punto");
 
-    // Verificar si el jugador consiguió bingo
-    if(!state.bingoClaimed && checkBingo(state.board)){
+    // Comprobar si el jugador completó una línea
+    if (!state.bingoClaimed && checkBingo(state.board)) {
 
       state.bingoClaimed = true;
 
-      await send("BINGO_CLAIM",{
-        playerId:state.playerId,
-        playerName:state.name,
-        board:state.board
+      await send("BINGO_CLAIM", {
+        playerId: state.playerId,
+        playerName: state.name,
+        board: state.board
       });
     }
 
-  }else{
+  } else {
     toast("Respuesta no aprobada. Inténtalo de nuevo.");
   }
 
-  state.selected=null;
+  state.selected = null;
   render();
 });
-    state.channel.on("broadcast",{event:"GAME_STARTED"},()=>{state.started=true;render();toast("¡La partida ha comenzado!")});
+
+// Iniciar partida en los dispositivos de los jugadores
+state.channel.on("broadcast", { event: "GAME_STARTED" }, () => {
+
+  state.started = true;
+  state.gameOver = false;
+
+  render();
+  toast("¡La partida ha comenzado!");
+});
+
     state.channel.on("presence",{event:"sync"},()=>{const presence=state.channel.presenceState();for(const entries of Object.values(presence)){for(const entry of entries){if(entry?.id)state.players[entry.id]={id:entry.id,name:entry.name,role:entry.role}}}renderPlayers()});
     const status=await new Promise((resolve,reject)=>{state.channel.subscribe(async s=>{if(s==="SUBSCRIBED"){setConnection("Conectado",true);try{await state.channel.track({id:state.playerId,name:state.name,role:state.role,joinedAt:new Date().toISOString()});resolve(s)}catch(e){reject(e)}}else if(s==="CHANNEL_ERROR"||s==="TIMED_OUT"||s==="CLOSED"){setConnection("Sin conexión");if(s!=="CLOSED")reject(Error("No fue posible conectar con la sala: "+s))}})});
     return status;
   }
-  async function sendState(){
-  await send("ROOM_STATE",{
-    started:state.started,
-    score:state.score,
-    players:Object.values(state.players),
-    hostId:state.hostId
-    round:state.round,
-    gameOver:state.gameOver,
-    winner:state.winner
+
+async function sendState() {
+  await send("ROOM_STATE", {
+    started: state.started,
+    score: state.score,
+    players: Object.values(state.players),
+    hostId: state.hostId,
+    round: state.round,
+    gameOver: state.gameOver,
+    winner: state.winner
   });
 }
+
   async function enterRoom(role,code,name){
-    state.roomCode=code;state.role=role;state.name=name;state.playerId=id();state.board=makeBoard();state.players={};state.pending=[];state.score={};state.started=false;state.selected=null;
+    state.roomCode = code;
+state.role = role;
+state.name = name;
+state.playerId = id();
+
+state.board = makeBoard();
+state.players = {};
+state.pending = [];
+state.approved = [];
+state.score = {};
+
+state.started = false;
+state.selected = null;
+
+state.round = 1;
+state.gameOver = false;
+state.winner = null;
+state.bingoClaimed = false;
+state.hostId = null;
+
+$("winnerBanner").classList.add("hidden-view");
     await setupChannel();
     if(role==="host"){state.hostId=state.playerId;state.players[state.playerId]={id:state.playerId,name,role:"host"};await sendState()}
     else{await send("PLAYER_JOIN",{player:{id:state.playerId,name,role:"player"}});await send("SYNC_REQUEST",{playerId:state.playerId})}
