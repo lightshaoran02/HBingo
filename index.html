@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Hitster Bingo — Tablero Virtual & Host DJ</title>
-  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&display=swap" rel="stylesheet" />
@@ -479,7 +479,7 @@
 
   </div>
 
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2">
+  <script>
     // CONEXIÓN CON SUPABASE
     const SUPABASE_URL = 'https://rlyakfdgbklibjbcsena.supabase.co';
     const SUPABASE_KEY = 'sb_publishable_Azw8dBWxtMwiiloUr-BZFA_nl68LXyK';
@@ -488,6 +488,23 @@
     SUPABASE_URL,
     SUPABASE_KEY
     );
+    async function ensureAnonymousSession() {
+  const { data: sessionData, error: sessionError } =
+    await supabaseClient.auth.getSession();
+
+  if (sessionError) throw sessionError;
+
+  if (sessionData.session) {
+    return sessionData.session;
+  }
+
+  const { data, error } =
+    await supabaseClient.auth.signInAnonymously();
+
+  if (error) throw error;
+
+  return data.session;
+}
     /**
      * ============================================================================
      * HITSTER BINGO — APLICACIÓN WEB COMPLETA (JUGADOR + HOST DJ)
@@ -667,21 +684,71 @@
     }
 
     // 5. SINCRONIZACIÓN LOCAL EN TIEMPO REAL (BroadcastChannel + localStorage)
-    function initRoomChannel(roomCode) {
-      if (channel) {
-        channel.close();
-      }
-      state.roomCode = roomCode.trim().toUpperCase() || 'HIT26';
-      document.getElementById('roomCodeInput').value = state.roomCode;
-      document.getElementById('emptyRoomCodeLabel').textContent = state.roomCode;
+async function initRoomChannel(roomCode) {
+  try {
+    if (channel) {
+      channelReady = false;
+      await supabaseClient.removeChannel(channel);
+      channel = null;
+    }
 
-      const channelName = `hitster_bingo_room_${state.roomCode}`;
-      if ('BroadcastChannel' in window) {
-        channel = new BroadcastChannel(channelName);
-        channel.onmessage = (event) => {
-          handleIncomingMessage(event.data);
-        };
+    state.roomCode = roomCode.trim().toUpperCase() || 'HIT26';
+
+    document.getElementById('roomCodeInput').value = state.roomCode;
+    document.getElementById('emptyRoomCodeLabel').textContent =
+      state.roomCode;
+
+    await ensureAnonymousSession();
+
+    channel = supabaseClient.channel(
+      `hitster_bingo_room_${state.roomCode}`,
+      {
+        config: {
+          broadcast: { self: false },
+          presence: { key: state.playerId },
+          private: false
+        }
       }
+    );
+
+    channel.on(
+      'broadcast',
+      { event: 'room_message' },
+      ({ payload }) => {
+        handleIncomingMessage(payload);
+      }
+    );
+
+    channel.subscribe((status, error) => {
+      if (status === 'SUBSCRIBED') {
+        channelReady = true;
+
+        announcePlayerPresence();
+
+        broadcastMessage({
+          type: 'REQUEST_ROOM_STATE',
+          senderId: state.playerId
+        });
+
+        showToast(
+          '🔗',
+          `Conectado a la sala ${state.roomCode}.`
+        );
+      }
+
+      if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+        channelReady = false;
+        console.error('Error en Realtime:', error);
+        showToast('⚠️', 'No se pudo conectar a la sala.', 'error');
+      }
+    });
+
+  } catch (error) {
+    console.error('Error al iniciar Supabase:', error);
+    showToast('⚠️', 'Error de conexión con Supabase.', 'error');
+  }
+}
+
 
       // Respaldo mediante evento 'storage'
       window.addEventListener('storage', (e) => {
@@ -697,24 +764,30 @@
       broadcastMessage({ type: 'REQUEST_ROOM_STATE', senderId: state.playerId });
     }
 
-    function broadcastMessage(payload) {
-      const msg = {
-        ...payload,
-        roomCode: state.roomCode,
-        timestamp: Date.now()
-      };
+function broadcastMessage(payload) {
+  if (!channel || !channelReady) {
+    console.warn('Canal todavía no conectado:', payload.type);
+    return;
+  }
 
-      if (channel) {
-        channel.postMessage(msg);
-      }
+  const msg = {
+    ...payload,
+    roomCode: state.roomCode,
+    timestamp: Date.now()
+  };
 
-      try {
-        localStorage.setItem(
-          `hitster_bingo_room_${state.roomCode}_msg`,
-          JSON.stringify(msg)
-        );
-      } catch (e) {}
+  channel.send({
+    type: 'broadcast',
+    event: 'room_message',
+    payload: msg
+  }).then((result) => {
+    if (result !== 'ok') {
+      console.error('Error al enviar mensaje:', result);
     }
+  }).catch((error) => {
+    console.error('Error de Broadcast:', error);
+  });
+}
 
     function handleIncomingMessage(msg) {
       if (!msg || msg.roomCode !== state.roomCode) return;
